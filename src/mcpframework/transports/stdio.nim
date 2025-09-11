@@ -56,7 +56,7 @@ proc stdioLoop(s: StdioServer) {.thread, nimcall.} =
         req.id = none(JsonRpcId)
     else:
       req.id = none(JsonRpcId)
-    let resp = s.dispatcher.dispatch(req)
+    let resp = waitFor s.dispatcher.dispatchAsync(req)
     if resp.id.isSome:
       let respText = Json.encode(resp)
       stdout.writeLine(respText)

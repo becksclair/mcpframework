@@ -53,8 +53,19 @@ proc sendSseEvent(strm: ClientStream, e: Event) {.async.} =
   payload[].add "\n"
   await strm.sendBody(payload)
 
-proc handleGet(s: HttpServer, strm: ClientStream, headers: Table[string, string]) {.async.} =
-  let sid = headers.getOrDefault("mcp-session-id")
+proc extractSid(headers: Table[string, string], path: string): string =
+  result = headers.getOrDefault("mcp-session-id")
+  if result.len == 0:
+    let q = path.find('?')
+    if q >= 0:
+      let qs = path[q+1..^1]
+      for part in qs.split('&'):
+        if part.startsWith("sid="):
+          result = part[4..^1]
+          break
+
+proc handleGet(s: HttpServer, strm: ClientStream, headers: Table[string, string], path: string) {.async.} =
+  let sid = extractSid(headers, path)
   if sid.len == 0:
     await strm.sendHeaders(400)
     var msg = new string; msg[] = "Missing mcp-session-id"
@@ -83,7 +94,7 @@ proc handleGet(s: HttpServer, strm: ClientStream, headers: Table[string, string]
     await sleepAsync(250)
 
 proc handleDelete(s: HttpServer, strm: ClientStream, headers: Table[string, string]) {.async.} =
-  let sid = headers.getOrDefault("mcp-session-id")
+  let sid = extractSid(headers, "/mcp")
   if sid.len == 0:
     await strm.sendHeaders(400)
     var msg = new string; msg[] = "Missing mcp-session-id"
@@ -95,7 +106,7 @@ proc handleDelete(s: HttpServer, strm: ClientStream, headers: Table[string, stri
   await strm.sendBody(done, finish = true)
 
 proc handlePost(s: HttpServer, strm: ClientStream, headers: Table[string, string], body: string) {.async.} =
-  let sid = headers.getOrDefault("mcp-session-id")
+  let sid = extractSid(headers, "/mcp")
   if sid.len == 0:
     await strm.sendHeaders(400)
     var msg = new string; msg[] = "Missing mcp-session-id"
@@ -131,7 +142,7 @@ proc handlePost(s: HttpServer, strm: ClientStream, headers: Table[string, string
       req.id = none(JsonRpcId)
   else:
     req.id = none(JsonRpcId)
-  let resp = s.dispatcher.dispatch(req)
+  let resp = await s.dispatcher.dispatchAsync(req)
   let respText = Json.encode(resp)
   discard s.store.append(sid, "message", respText)
   if body.find("progressToken") >= 0:
@@ -155,7 +166,7 @@ proc processStream(s: HttpServer): ServerCallback =
           body[].setLen 0
           await strm.recvBody(body)
         if httpMethod == "GET" and path == "/mcp":
-          await s.handleGet(strm, headers)
+          await s.handleGet(strm, headers, path)
         elif httpMethod == "POST" and path == "/mcp":
           await s.handlePost(strm, headers, body[])
         elif httpMethod == "DELETE" and path == "/mcp":
