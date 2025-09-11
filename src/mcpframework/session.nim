@@ -33,3 +33,5 @@ proc sliceFrom*(es: EventStore, sid: SessionId, lastEventId: int64): seq[Event] 
     if e.id > lastEventId:
       result.add e
 
+proc clear*(es: EventStore, sid: SessionId) =
+  es.events.del(sid)

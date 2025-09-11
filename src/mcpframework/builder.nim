@@ -4,6 +4,7 @@ import std/strformat
 import std/logging
 import ./registry
 import ./core
+import ./session
 import ./transports/stdio
 import ./transports/http as httpTransport
 
@@ -30,6 +31,7 @@ type
     http: httpTransport.HttpServer
     registry: CapabilityRegistry
     dispatcher: Dispatcher
+    store: EventStore
 
 proc build*(): McpServerBuilder =
   McpServerBuilder(
@@ -88,17 +90,18 @@ proc start*(b: McpServerBuilder): ServerHandle =
   for p in b.prompts:
     handle.registry.register p
   handle.dispatcher = core.newDispatcher()
+  handle.store = newEventStore()
   for t in handle.registry.tools:
     handle.dispatcher.register(t.name, t.handler)
   case b.mode
   of tmStdio:
-    handle.stdio = newStdioServer()
+    handle.stdio = newStdioServer(handle.dispatcher)
     asyncCheck(handle.stdio.start())
   of tmHttp:
     let cfg = httpTransport.HttpServerCfg(
       host: b.httpAddr, port: Port(b.httpPort), mode: b.httpMode, h2: b.h2, tls: b.tls
     )
-    handle.http = httpTransport.newHttpServer(cfg)
+    handle.http = httpTransport.newHttpServer(cfg, handle.store, handle.dispatcher)
     asyncCheck(handle.http.start())
   return handle
 
@@ -106,3 +109,5 @@ proc close*(h: ServerHandle) =
   if not h.isNil and not h.stdio.isNil:
     h.stdio.stop()
   ## HTTP server stop to be added later.
+  if not h.isNil and not h.http.isNil:
+    h.http.stop()

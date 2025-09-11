@@ -1,20 +1,72 @@
 import std/asyncdispatch
 import std/strutils
 import std/logging
+import json_serialization
+import json_serialization/value_ops
+import ../core
 
 type
   StdioServer* = ref object
     running: bool
+    dispatcher: Dispatcher
+    thr: Thread[StdioServer]
 
-proc start*(s: StdioServer) {.async.} =
-  ## Placeholder: echo loop for now.
-  s.running = true
+proc parseJsonRpc(line: string): bool =
+  ## Simple check: must contain jsonrpc and method.
+  result = line.find("\"jsonrpc\"") >= 0 and line.find("\"method\"") >= 0
+
+proc stdioLoop(s: StdioServer) {.thread, nimcall.} =
   let logger = newConsoleLogger()
+  s.running = true
   while s.running:
-    logger.log(lvlDebug, "stdio heartbeat")
-    await sleepAsync(50)
+    var line: string
+    try:
+      line = stdin.readLine()
+    except EOFError:
+      break
+    except CatchableError as e:
+      logger.log(lvlError, "stdio read error: " & e.msg)
+      break
+    if line.len == 0:
+      continue
+    if not parseJsonRpc(line):
+      continue
+    # Parse minimal JSON-RPC as DOM
+    var node = Json.decode(line, JsonValueRef[string])
+    if node.isNil or node.kind != JsonValueKind.Object:
+      continue
+    var req: JsonRpcRequest
+    req.jsonrpc = if node.contains("jsonrpc"): node["jsonrpc"].strVal else: "2.0"
+    if not node.contains("method") or node["method"].kind != JsonValueKind.String:
+      continue
+    req.`method` = node["method"].strVal
+    if node.contains("params"):
+      let paramsStr = Json.encode(node["params"])  # encode subvalue
+      req.params = JsonString(paramsStr)
+    else:
+      req.params = JsonString("null")
+    if node.contains("id"):
+      let idNode = node["id"]
+      case idNode.kind
+      of JsonValueKind.String:
+        req.id = some(idNode.strVal)
+      of JsonValueKind.Number:
+        req.id = some($idNode.numVal.integer)
+      else:
+        req.id = none(JsonRpcId)
+    else:
+      req.id = none(JsonRpcId)
+    let resp = s.dispatcher.dispatch(req)
+    if resp.id.isSome:
+      let respText = Json.encode(resp)
+      stdout.writeLine(respText)
+      stdout.flushFile()
 
 proc stop*(s: StdioServer) =
   s.running = false
 
-proc newStdioServer*(): StdioServer = StdioServer(running: false)
+proc start*(s: StdioServer) {.async.} =
+  createThread(s.thr, stdioLoop, s)
+
+proc newStdioServer*(dispatcher: Dispatcher): StdioServer =
+  StdioServer(running: false, dispatcher: dispatcher)
