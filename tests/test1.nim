@@ -8,13 +8,19 @@
 import unittest
 import mcpframework
 
+type
+  EchoParams = object
+    msg: string
+  EchoResult = object
+    msg: string
+
 suite "builder and registry compile":
-  test "can build stdio server and register demo descriptors":
-    let t1 = tool "echo":
-      discard
+  test "can build stdio server and register typed tool":
+    let t1 = tool("echo", EchoParams, EchoResult):
+      EchoResult(msg: params.msg)
     let r1 = resource "items":
       discard
-    let p1 = prompt "simple":
+    let p1 = prompt("simple", EchoParams):
       discard
     var b = build().stdio().withTools([t1]).withResources([r1]).withPrompts([p1]).withLogging()
     let h = b.start()

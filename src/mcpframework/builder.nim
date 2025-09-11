@@ -3,6 +3,7 @@ import std/asyncdispatch
 import std/strformat
 import std/logging
 import ./registry
+import ./core
 import ./transports/stdio
 import ./transports/http as httpTransport
 
@@ -27,6 +28,8 @@ type
     builder: McpServerBuilder
     stdio: StdioServer
     http: httpTransport.HttpServer
+    registry: CapabilityRegistry
+    dispatcher: Dispatcher
 
 proc build*(): McpServerBuilder =
   McpServerBuilder(
@@ -77,6 +80,16 @@ proc withLogging*(b: McpServerBuilder, defaultLevel = "info"): McpServerBuilder 
 
 proc start*(b: McpServerBuilder): ServerHandle =
   var handle = ServerHandle(builder: b)
+  handle.registry = newRegistry()
+  for t in b.tools:
+    handle.registry.register t
+  for r in b.resources:
+    handle.registry.register r
+  for p in b.prompts:
+    handle.registry.register p
+  handle.dispatcher = core.newDispatcher()
+  for t in handle.registry.tools:
+    handle.dispatcher.register(t.name, t.handler)
   case b.mode
   of tmStdio:
     handle.stdio = newStdioServer()

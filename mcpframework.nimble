@@ -29,3 +29,6 @@ task ci, "Run checks, tests, and h2spec/h2load if available":
       exec "sh -c 'h2load -n100 -c4 -m10 -ph2c http://127.0.0.1:3001/mcp || true'"
     else:
       echo "h2load not found; skipping."
+
+task runExample, "Run the stdio echo example":
+  exec "nim r examples/echo_server.nim"

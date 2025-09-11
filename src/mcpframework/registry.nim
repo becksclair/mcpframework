@@ -1,11 +1,13 @@
 import std/sequtils
 import std/options
 import json_serialization
+import ./core
 
 type
   ToolSpec* = object
     name*: string
     schema*: Option[JsonString]
+    handler*: DispatchHandler
 
   ResourceSpec* = object
     namespace*: string
