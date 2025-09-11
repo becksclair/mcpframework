@@ -1,0 +1,95 @@
+import std/options
+import std/asyncdispatch
+import std/strformat
+import std/logging
+import ./registry
+import ./transports/stdio
+import ./transports/http as httpTransport
+
+type
+  TransportMode* = enum
+    tmStdio
+    tmHttp
+
+  McpServerBuilder* = ref object
+    mode: TransportMode
+    httpAddr: string
+    httpPort: int
+    httpMode: httpTransport.HttpMode
+    h2: bool
+    tls: bool
+    tools: seq[ToolSpec]
+    resources: seq[ResourceSpec]
+    prompts: seq[PromptSpec]
+    loggingDefault: string
+
+  ServerHandle* = ref object
+    builder: McpServerBuilder
+    stdio: StdioServer
+    http: httpTransport.HttpServer
+
+proc build*(): McpServerBuilder =
+  McpServerBuilder(
+    mode: tmStdio,
+    httpAddr: "127.0.0.1",
+    httpPort: 3001,
+    httpMode: HttpMode.streamable,
+    h2: true,
+    tls: false,
+    tools: @[], resources: @[], prompts: @[],
+    loggingDefault: "info"
+  )
+
+proc stdio*(b: McpServerBuilder): McpServerBuilder =
+  b.mode = tmStdio; b
+
+proc httpServer*(b: McpServerBuilder): McpServerBuilder =
+  b.mode = tmHttp
+  b.httpAddr = "127.0.0.1"
+  b.httpPort = 3001
+  b.httpMode = httpTransport.HttpMode.streamable
+  b.h2 = true
+  b.tls = false
+  b
+
+template http*(b: McpServerBuilder): McpServerBuilder =
+  httpServer(b)
+
+## Additional http(..) overload with parameters can be added later.
+
+## Parametrized variant to be added in a later iteration.
+
+proc withTools*(b: McpServerBuilder, specs: openArray[ToolSpec]): McpServerBuilder =
+  for s in specs: b.tools.add s
+  b
+
+proc withResources*(b: McpServerBuilder, specs: openArray[ResourceSpec]): McpServerBuilder =
+  for s in specs: b.resources.add s
+  b
+
+proc withPrompts*(b: McpServerBuilder, specs: openArray[PromptSpec]): McpServerBuilder =
+  for s in specs: b.prompts.add s
+  b
+
+proc withLogging*(b: McpServerBuilder, defaultLevel = "info"): McpServerBuilder =
+  b.loggingDefault = defaultLevel
+  b
+
+proc start*(b: McpServerBuilder): ServerHandle =
+  var handle = ServerHandle(builder: b)
+  case b.mode
+  of tmStdio:
+    handle.stdio = newStdioServer()
+    asyncCheck(handle.stdio.start())
+  of tmHttp:
+    let cfg = httpTransport.HttpServerCfg(
+      host: b.httpAddr, port: Port(b.httpPort), mode: b.httpMode, h2: b.h2, tls: b.tls
+    )
+    handle.http = httpTransport.newHttpServer(cfg)
+    asyncCheck(handle.http.start())
+  return handle
+
+proc close*(h: ServerHandle) =
+  if not h.isNil and not h.stdio.isNil:
+    h.stdio.stop()
+  ## HTTP server stop to be added later.
