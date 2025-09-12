@@ -1,8 +1,6 @@
 import std/strutils
 import std/os
-
-type Roots* = ref object
-  allow*: seq[string]
+import ./types
 
 proc normalizePath*(p: string): string =
   result = p

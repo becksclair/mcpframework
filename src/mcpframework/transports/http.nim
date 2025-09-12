@@ -8,7 +8,6 @@ import ../core
 import ../context
 import json_serialization
 import json_serialization/value_ops
-import ../roots
 
 type
   HttpMode* = enum
@@ -72,6 +71,16 @@ proc extractSid(headers: Table[string, string], path: string): string =
           result = part[4 ..^ 1]
           break
 
+proc extractLastEventId(headers: Table[string, string]): int64 =
+  ## Extract Last-Event-ID from headers for SSE resumability
+  result = 0
+  let lastEventId = headers.getOrDefault("last-event-id")
+  if lastEventId.len > 0:
+    try:
+      result = parseInt(lastEventId)
+    except ValueError:
+      result = 0
+
 proc handleGet(
     s: HttpServer, strm: ClientStream, headers: Table[string, string], path: string
 ) {.async.} =
@@ -83,13 +92,13 @@ proc handleGet(
     msgStr[] = msg
     await strm.sendBody(msgStr, finish = true)
     return
-  var lastId: int64 = 0
-  if headers.hasKey("last-event-id"):
-    try:
-      lastId = parseInt(headers["last-event-id"])
-    except CatchableError:
-      discard
+  # Extract Last-Event-ID for resumability
+  var lastId = extractLastEventId(headers)
+  
+  # Send appropriate SSE headers for resumability
   await strm.sendHeaders(200, contentType = "text/event-stream")
+  
+  # Replay events from last known ID
   for e in s.store.sliceFrom(sid, lastId):
     await sendSseEvent(strm, e)
     lastId = e.id

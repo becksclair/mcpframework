@@ -7,6 +7,7 @@ import ./registry
 import ./context
 import ./session
 import ./roots
+import ./logging as mcpLogging
 
 proc jsonNull(): JsonString = JsonString("null")
 
@@ -23,17 +24,61 @@ proc registerInitialize*(d: Dispatcher, reg: CapabilityRegistry, allowClientRoot
   d.register(
     "initialize",
     proc(params: JsonString): JsonString {.gcsafe.} =
-      let
-        caps = reg.exportSchemas()
-        # Augment with minimal roots/logging capability hints similar to MCP handshake
-        roots = if allowClientRoots: "{\"supportsClientRoots\":true}"
-          else:
-            "{\"supportsClientRoots\":false}"
-        logging = "{\"levels\":[\"debug\",\"info\",\"warn\",\"error\"],\"default\":\"info\"}"
-
-      encodeObject(
-        @[("capabilities", string(caps)), ("roots", roots), ("logging", logging)]
-      ),
+      # Parse initialization parameters
+      var clientVersion = "unknown"
+      var clientCapabilities: JsonString = JsonString("{}")
+      
+      try:
+        let node = Json.decode(string(params), JsonValueRef[string])
+        if not node.isNil and node.kind == JsonValueKind.Object:
+          if node.contains("protocolVersion"):
+            let versionNode = node["protocolVersion"]
+            if versionNode.kind == JsonValueKind.String:
+              clientVersion = versionNode.strVal
+          if node.contains("capabilities"):
+            clientCapabilities = JsonString(Json.encode(node["capabilities"]))
+      except CatchableError:
+        discard # Continue with defaults
+      
+      # Build server capabilities
+      let toolsCount = reg.tools.len
+      let resourcesCount = reg.resources.len  
+      let promptsCount = reg.prompts.len
+      
+      let serverCapabilities = encodeObject(@[
+        ("tools", "{\"listSupported\":" & (if toolsCount > 0: "true" else: "false") & 
+                  ",\"count\":" & $toolsCount & "}"),
+        ("resources", "{\"listSupported\":" & (if resourcesCount > 0: "true" else: "false") &
+                     ",\"subscribeSupported\":true" &
+                     ",\"count\":" & $resourcesCount & "}"),
+        ("prompts", "{\"listSupported\":" & (if promptsCount > 0: "true" else: "false") &
+                   ",\"count\":" & $promptsCount & "}"),
+        ("roots", if allowClientRoots: "{\"listChangedSupported\":true}" 
+                  else: "{\"listChangedSupported\":false}"),
+        ("logging", "{\"levels\":[\"debug\",\"info\",\"warn\",\"error\"]}"),
+        ("progress", "{\"enabled\":true}")
+      ])
+      
+      let serverInfo = encodeObject(@[
+        ("name", "\"MCPFramework\""),
+        ("version", "\"0.1.0\""),
+        ("protocolVersion", "\"2025-03-26\"")
+      ])
+      
+      encodeObject(@[
+        ("protocolVersion", "\"2025-03-26\""),
+        ("capabilities", string(serverCapabilities)),
+        ("serverInfo", string(serverInfo))
+      ])
+  )
+  
+  # Also register the notifications/initialized handler  
+  d.register(
+    "notifications/initialized",
+    proc(params: JsonString): JsonString {.gcsafe.} =
+      # Client has completed initialization
+      logInfo("Client initialization completed")
+      JsonString("null")
   )
 
 proc registerResources*(d: Dispatcher, reg: CapabilityRegistry) =

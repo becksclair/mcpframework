@@ -8,6 +8,8 @@ type
     data*: string
     eventType*: string
 
+# EventStore type definition
+type
   EventStore* = ref object ## In-memory event store keyed by session
     events: Table[SessionId, seq[Event]]
     nextId: int64
@@ -22,6 +24,13 @@ proc append*(es: EventStore, sid: SessionId, eventType, data: string): int64 =
   list.add Event(id: eid, data: data, eventType: eventType)
   es.events[sid] = list
   return eid
+
+proc getLastEventId*(es: EventStore, sid: SessionId): int64 =
+  ## Get the ID of the most recent event for a session
+  let list = es.events.getOrDefault(sid, @[])
+  if list.len > 0:
+    return list[^1].id
+  return 0
 
 proc sliceFrom*(es: EventStore, sid: SessionId, lastEventId: int64): seq[Event] =
   let list = es.events.getOrDefault(sid, @[])

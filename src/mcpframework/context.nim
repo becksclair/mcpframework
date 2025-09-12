@@ -1,7 +1,7 @@
 import std/options
+import std/tables
+import ./types
 import ./session
-import ./core
-import ./roots
 
 type RequestContext* = ref object
   sessionId*: Option[string]
@@ -46,7 +46,7 @@ proc isCanceled*(): bool =
   try:
     when compiles(currentRequest.dispatcher.canceled):
       return
-        rid in currentRequest.dispatcher.canceled and
+        currentRequest.dispatcher.canceled.hasKey(rid) and
         currentRequest.dispatcher.canceled[rid]
   except CatchableError:
     discard

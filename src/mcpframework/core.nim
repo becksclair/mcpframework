@@ -1,40 +1,15 @@
 import std/tables
 import std/options
 import std/strformat
-import std/times
 import json_serialization
 import json_serialization/value_ops
 import std/asyncdispatch
+import ./types
+import ./errors
+import ./cancellation
+import ./logging as mcpLogging
 
-type
-  JsonRpcId* = string
-
-  JsonRpcRequest* = object
-    jsonrpc*: string
-    `method`*: string
-    id*: Option[JsonRpcId]
-    params*: JsonString
-
-  ErrorObject* = object
-    code*: int
-    message*: string
-    data*: Option[JsonString]
-
-  JsonRpcResponse* = object
-    jsonrpc*: string
-    id*: Option[JsonRpcId]
-    result*: Option[JsonString]
-    error*: Option[ErrorObject]
-
-  DispatchHandler* = proc(params: JsonString): JsonString {.gcsafe.}
-  AsyncDispatchHandler* = proc(params: JsonString): Future[JsonString] {.gcsafe.}
-
-  Dispatcher* = ref object
-    routes: Table[
-      string, tuple[sync: Option[DispatchHandler], async: Option[AsyncDispatchHandler]]
-    ]
-    timeoutMs: int
-    canceled: Table[string, bool]
+export types
 
 proc newDispatcher*(timeoutMs = 30000): Dispatcher =
   Dispatcher(
@@ -58,10 +33,16 @@ proc cancel*(d: Dispatcher, id: string) =
   d.canceled[id] = true
 
 proc dispatch*(d: Dispatcher, req: JsonRpcRequest): JsonRpcResponse =
-  ## Very small, synchronous dispatcher placeholder.
+  ## Synchronous dispatcher with enhanced error handling
   result.jsonrpc = "2.0"
   result.id = req.id
+  
+  # Log incoming request
+  mcpLogging.logRequest(req.`method`, req.params)
+  
+  # Handle cancellation requests
   if req.`method` == "$/cancelRequest":
+    ensureCancellationRegistry()
     let node = Json.decode(string(req.params), JsonValueRef[string])
     if not node.isNil and node.kind == JsonValueKind.Object and node.contains("id"):
       let idNode = node["id"]
@@ -70,28 +51,44 @@ proc dispatch*(d: Dispatcher, req: JsonRpcRequest): JsonRpcResponse =
           idNode.strVal
         else:
           $idNode.numVal.integer
+      globalCancellation.cancel(cid)
       d.cancel(cid)
     result.result = some(JsonString("null"))
+    mcpLogging.logInfo("Request cancelled: " & req.`method`)
     return
+    
+  # Check if method exists
   if req.`method` notin d.routes:
-    result.error = some(
-      ErrorObject(
-        code: -32601,
-        message: fmt"Method not found: {req.`method`}",
-        data: none(JsonString),
-      )
-    )
-    result.result = none(JsonString)
+    result = createErrorResponse(req, MethodNotFound)
+    mcpLogging.logWarn("Method not found: " & req.`method`)
     return
+    
+  # Execute handler with error handling
   try:
     let tup = d.routes[req.`method`]
-    let handler = tup.sync.get()
-    let res = handler(req.params)
-    result.result = some(res)
+    if tup.sync.isSome:
+      let handler = tup.sync.get()
+      let res = handler(req.params)
+      result.result = some(res)
+      mcpLogging.logResponse(req.`method`, res)
+    else:
+      result = createErrorResponse(req, InternalError, "No sync handler available")
+  except McpError as e:
+    result = createErrorResponse(req, 
+      case e.code
+      of JSON_RPC_PARSE_ERROR: ParseError
+      of JSON_RPC_INVALID_REQUEST: InvalidRequest
+      of JSON_RPC_METHOD_NOT_FOUND: MethodNotFound
+      of JSON_RPC_INVALID_PARAMS: InvalidParams
+      of JSON_RPC_INTERNAL_ERROR: InternalError
+      of MCP_TIMEOUT_ERROR: TimeoutError
+      of MCP_CANCELLED_ERROR: CancelledError
+      else: InternalError,
+      e.msg, e.data)
+    mcpLogging.logError("MCP Error in " & req.`method` & ": " & e.msg)
   except CatchableError as e:
-    result.error =
-      some(ErrorObject(code: -32000, message: e.msg, data: none(JsonString)))
-    result.result = none(JsonString)
+    result = createErrorResponse(req, InternalError, "Internal server error: " & e.msg)
+    mcpLogging.logError("Exception in " & req.`method` & ": " & e.msg)
 
 proc dispatchAsync*(
     d: Dispatcher, req: JsonRpcRequest
