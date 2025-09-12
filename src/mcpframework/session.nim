@@ -1,7 +1,4 @@
 import std/tables
-import std/options
-import std/strutils
-import std/times
 
 type
   SessionId* = string
@@ -11,8 +8,7 @@ type
     data*: string
     eventType*: string
 
-  EventStore* = ref object
-    ## In-memory event store keyed by session
+  EventStore* = ref object ## In-memory event store keyed by session
     events: Table[SessionId, seq[Event]]
     nextId: int64
 
@@ -35,3 +31,4 @@ proc sliceFrom*(es: EventStore, sid: SessionId, lastEventId: int64): seq[Event] 
 
 proc clear*(es: EventStore, sid: SessionId) =
   es.events.del(sid)
+

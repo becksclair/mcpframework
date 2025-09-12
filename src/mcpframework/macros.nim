@@ -3,11 +3,12 @@ import std/strutils
 import std/options
 import json_serialization
 import ./registry
-import ./core
 
 # Typed, ergonomic macros
 
-macro tool*(nameLit: static[string], ParamType: typedesc, ResultType: typedesc, body: untyped): untyped =
+macro tool*(
+    nameLit: static[string], ParamType: typedesc, ResultType: typedesc, body: untyped
+): untyped =
   ## Usage:
   ##   let t = tool "echo", EchoParams, EchoResult:
   ##     ## 'params' is in scope with type EchoParams
@@ -16,15 +17,24 @@ macro tool*(nameLit: static[string], ParamType: typedesc, ResultType: typedesc, 
   let wrapperName = genSym(nskProc, "toolJsonWrapper")
   let paramsSym = ident("params")
   # Build a minimal JSON Schema for ParamType at compile-time
-  proc isIdent(n: NimNode; s: string): bool = n.kind in {nnkIdent, nnkSym} and $n == s
+  proc isIdent(n: NimNode, s: string): bool =
+    n.kind in {nnkIdent, nnkSym} and $n == s
+
   proc schemaFor(t: NimNode): string =
     case t.kind
     of nnkSym, nnkIdent:
       let name = $t
-      if name in ["string", "cstring"]: return "{\"type\":\"string\"}"
-      if name in ["int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64"]: return "{\"type\":\"integer\"}"
-      if name in ["float", "float32", "float64"]: return "{\"type\":\"number\"}"
-      if name == "bool": return "{\"type\":\"boolean\"}"
+      if name in ["string", "cstring"]:
+        return "{\"type\":\"string\"}"
+      if name in [
+        "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32",
+        "uint64",
+      ]:
+        return "{\"type\":\"integer\"}"
+      if name in ["float", "float32", "float64"]:
+        return "{\"type\":\"number\"}"
+      if name == "bool":
+        return "{\"type\":\"boolean\"}"
       return "{\"type\":\"object\"}"
     of nnkBracketExpr:
       # seq[T] or Option[T]
@@ -43,12 +53,17 @@ macro tool*(nameLit: static[string], ParamType: typedesc, ResultType: typedesc, 
         if rec.kind == nnkIdentDefs:
           let fType = rec[1]
           let opt = fType.kind == nnkBracketExpr and isIdent(fType[0], "Option")
-          for i in 0 ..< rec.len-2:
+          for i in 0 ..< rec.len - 2:
             if rec[i].kind in {nnkIdent, nnkSym}:
               let fname = $rec[i]
-              let st = if opt: schemaFor(fType[1]) else: schemaFor(fType)
+              let st =
+                if opt:
+                  schemaFor(fType[1])
+                else:
+                  schemaFor(fType)
               props.add("\"" & fname & "\":" & st)
-              if not opt: reqs.add("\"" & fname & "\"")
+              if not opt:
+                reqs.add("\"" & fname & "\"")
       var s = "{\"type\":\"object\""
       s.add(",\"properties\":{" & props.join(",") & "}")
       if reqs.len > 0:
@@ -58,27 +73,40 @@ macro tool*(nameLit: static[string], ParamType: typedesc, ResultType: typedesc, 
     of nnkEnumTy:
       var vals: seq[string] = @[]
       for it in t[1]:
-        if it.kind in {nnkIdent, nnkSym}: vals.add("\"" & $it & "\"")
+        if it.kind in {nnkIdent, nnkSym}:
+          vals.add("\"" & $it & "\"")
       return "{\"type\":\"string\",\"enum\":[" & vals.join(",") & "]}"
     else:
       return "{\"type\":\"object\"}"
+
   let tnode = getType(ParamType)
   let schemaStr = schemaFor(tnode)
-  let QJson = quote do: json_serialization.Json
-  result = quote do:
+  let QJson = quote:
+    json_serialization.Json
+  result = quote:
     proc `handlerName`(`paramsSym`: `ParamType`): `ResultType` =
       `body`
+
     proc `wrapperName`(p: JsonString): JsonString {.gcsafe.} =
       let decoded = `QJson`.decode(string(p), `ParamType`)
       let res = `handlerName`(decoded)
       JsonString(`QJson`.encode(res))
-    ToolSpec(name: `nameLit`, schema: some(JsonString(`schemaStr`)), handler: `wrapperName`)
+
+    ToolSpec(
+      name: `nameLit`, schema: some(JsonString(`schemaStr`)), handler: `wrapperName`
+    )
 
 macro resource*(namespaceLit: static[string], body: untyped): untyped =
-  result = quote do:
+  result = quote:
     ResourceSpec(namespace: `namespaceLit`, schema: none(JsonString), pageSize: 10)
 
 macro prompt*(nameLit: static[string], ArgType: typedesc, body: untyped): untyped =
   ## Minimal typed prompt descriptor for now.
-  result = quote do:
-    PromptSpec(name: `nameLit`, schema: none(JsonString), supportsCompletions: true, supportsMultimodal: true)
+  result = quote:
+    PromptSpec(
+      name: `nameLit`,
+      schema: none(JsonString),
+      supportsCompletions: true,
+      supportsMultimodal: true,
+    )
+

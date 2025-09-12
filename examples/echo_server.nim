@@ -14,6 +14,7 @@ let echoTool = tool("echo", EchoParams, EchoResult):
 
 when isMainModule:
   var server = build().stdio().withTools([echoTool]).withLogging("info").start()
+
   echo "Echo server started (stdio)."
   let secsEnv = getEnv("MCP_DEMO_RUN_SECONDS")
   if secsEnv.len > 0:
@@ -24,3 +25,4 @@ when isMainModule:
       quit 0
     asyncCheck shutdown()
   runForever()
+

@@ -1,10 +1,9 @@
-import std/options
 import std/asyncdispatch
-import std/strformat
-import std/logging
 import ./registry
 import ./core
 import ./session
+import ./handlers
+import ./roots
 import ./transports/stdio
 import ./transports/http as httpTransport
 
@@ -24,6 +23,8 @@ type
     resources: seq[ResourceSpec]
     prompts: seq[PromptSpec]
     loggingDefault: string
+    roots: Roots
+    allowClientRoots: bool
 
   ServerHandle* = ref object
     builder: McpServerBuilder
@@ -32,6 +33,7 @@ type
     registry: CapabilityRegistry
     dispatcher: Dispatcher
     store: EventStore
+    roots: Roots
 
 proc build*(): McpServerBuilder =
   McpServerBuilder(
@@ -41,12 +43,17 @@ proc build*(): McpServerBuilder =
     httpMode: HttpMode.streamable,
     h2: true,
     tls: false,
-    tools: @[], resources: @[], prompts: @[],
-    loggingDefault: "info"
+    tools: @[],
+    resources: @[],
+    prompts: @[],
+    loggingDefault: "info",
+    roots: nil,
+    allowClientRoots: true,
   )
 
 proc stdio*(b: McpServerBuilder): McpServerBuilder =
-  b.mode = tmStdio; b
+  b.mode = tmStdio
+  b
 
 proc httpServer*(b: McpServerBuilder): McpServerBuilder =
   b.mode = tmHttp
@@ -65,19 +72,31 @@ template http*(b: McpServerBuilder): McpServerBuilder =
 ## Parametrized variant to be added in a later iteration.
 
 proc withTools*(b: McpServerBuilder, specs: openArray[ToolSpec]): McpServerBuilder =
-  for s in specs: b.tools.add s
+  for s in specs:
+    b.tools.add s
   b
 
-proc withResources*(b: McpServerBuilder, specs: openArray[ResourceSpec]): McpServerBuilder =
-  for s in specs: b.resources.add s
+proc withResources*(
+    b: McpServerBuilder, specs: openArray[ResourceSpec]
+): McpServerBuilder =
+  for s in specs:
+    b.resources.add s
   b
 
 proc withPrompts*(b: McpServerBuilder, specs: openArray[PromptSpec]): McpServerBuilder =
-  for s in specs: b.prompts.add s
+  for s in specs:
+    b.prompts.add s
   b
 
 proc withLogging*(b: McpServerBuilder, defaultLevel = "info"): McpServerBuilder =
   b.loggingDefault = defaultLevel
+  b
+
+proc withRootsPolicy*(
+    b: McpServerBuilder, allowList: seq[string], allowClientRoots: bool = true
+): McpServerBuilder =
+  b.roots = newRoots(allowList)
+  b.allowClientRoots = allowClientRoots
   b
 
 proc start*(b: McpServerBuilder): ServerHandle =
@@ -91,8 +110,13 @@ proc start*(b: McpServerBuilder): ServerHandle =
     handle.registry.register p
   handle.dispatcher = core.newDispatcher()
   handle.store = newEventStore()
+  handle.roots = b.roots
   for t in handle.registry.tools:
     handle.dispatcher.register(t.name, t.handler)
+  # Built-in handlers (initialize, resources, prompts)
+  registerBuiltinHandlers(
+    handle.dispatcher, handle.registry, handle.roots, b.allowClientRoots
+  )
   case b.mode
   of tmStdio:
     handle.stdio = newStdioServer(handle.dispatcher)
@@ -101,7 +125,8 @@ proc start*(b: McpServerBuilder): ServerHandle =
     let cfg = httpTransport.HttpServerCfg(
       host: b.httpAddr, port: Port(b.httpPort), mode: b.httpMode, h2: b.h2, tls: b.tls
     )
-    handle.http = httpTransport.newHttpServer(cfg, handle.store, handle.dispatcher)
+    handle.http =
+      httpTransport.newHttpServer(cfg, handle.store, handle.dispatcher, handle.roots)
     asyncCheck(handle.http.start())
   return handle
 
@@ -111,3 +136,4 @@ proc close*(h: ServerHandle) =
   ## HTTP server stop to be added later.
   if not h.isNil and not h.http.isNil:
     h.http.stop()
+
