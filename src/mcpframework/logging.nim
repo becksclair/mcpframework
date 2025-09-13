@@ -93,7 +93,7 @@ proc createLogNotification*(level: LogLevel, message: string, data = none(JsonSt
     )
   )
 
-proc emitLogNotification*(level: LogLevel, message: string, data = none(JsonString), logger = none(string)) =
+proc emitLogNotification*(level: LogLevel, message: string, data = none(JsonString), logger = none(string)) {.gcsafe.} =
   ## Emit a log notification via SSE if we have a session context
   if currentRequest.isNil or currentRequest.store.isNil or currentRequest.sessionId.isNone:
     return
@@ -115,7 +115,7 @@ proc logDebug*(message: string, data = none(JsonString)) =
   if not globalLogger.fallbackLogger.isNil:
     globalLogger.fallbackLogger.log(lvlDebug, message)
 
-proc logInfo*(message: string, data = none(JsonString)) =
+proc logInfo*(message: string, data = none(JsonString)) {.gcsafe.} =
   emitLogNotification(llInfo, message, data)
   
   ensureLogger()

@@ -1,43 +1,24 @@
-import std/tables
+# This module provides backward compatibility and re-exports from the stores package
+import ./stores/base
+import ./stores/memory
+import ./stores/file
+import ./stores/factory
 
-type
-  SessionId* = string
+# Re-export types for backward compatibility
+export SessionId, Event, EventId, EventStoreInterface
 
-  Event* = object
-    id*: int64
-    data*: string
-    eventType*: string
+# Type alias for backward compatibility
+type EventStore* = EventStoreInterface
 
-# EventStore type definition
-type
-  EventStore* = ref object ## In-memory event store keyed by session
-    events: Table[SessionId, seq[Event]]
-    nextId: int64
-
+# Factory functions for backward compatibility
 proc newEventStore*(): EventStore =
-  EventStore(events: initTable[SessionId, seq[Event]](), nextId: 1)
+  ## Create a new memory event store for backward compatibility
+  createDefaultMemoryStore()
 
-proc append*(es: EventStore, sid: SessionId, eventType, data: string): int64 =
-  var list = es.events.getOrDefault(sid, @[])
-  let eid = es.nextId
-  es.nextId = es.nextId + 1
-  list.add Event(id: eid, data: data, eventType: eventType)
-  es.events[sid] = list
-  return eid
+proc newFileEventStore*(baseDir: string): EventStore =
+  ## Create a new file event store
+  createDefaultFileStore(baseDir)
 
-proc getLastEventId*(es: EventStore, sid: SessionId): int64 =
-  ## Get the ID of the most recent event for a session
-  let list = es.events.getOrDefault(sid, @[])
-  if list.len > 0:
-    return list[^1].id
-  return 0
-
-proc sliceFrom*(es: EventStore, sid: SessionId, lastEventId: int64): seq[Event] =
-  let list = es.events.getOrDefault(sid, @[])
-  for e in list:
-    if e.id > lastEventId:
-      result.add e
-
-proc clear*(es: EventStore, sid: SessionId) =
-  es.events.del(sid)
+# Re-export the main types and functions
+export base, memory, file, factory
 

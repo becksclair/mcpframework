@@ -8,6 +8,10 @@ import mcpframework/progress
 import mcpframework/errors
 import mcpframework/logging as mcpLogging
 import mcpframework/cancellation
+import mcpframework/subscriptions
+import mcpframework/resources
+import mcpframework/tools
+import mcpframework/lifecycle
 import json_serialization
 
 export builder
@@ -17,5 +21,9 @@ export progress
 export errors
 export mcpLogging
 export cancellation
+export subscriptions
+export resources
+export tools
+export lifecycle
 export json_serialization
 

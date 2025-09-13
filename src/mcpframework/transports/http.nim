@@ -83,7 +83,7 @@ proc extractLastEventId(headers: Table[string, string]): int64 =
 
 proc handleGet(
     s: HttpServer, strm: ClientStream, headers: Table[string, string], path: string
-) {.async.} =
+) {.async, gcsafe.} =
   let sid = extractSid(headers, path)
   if sid.len == 0:
     await strm.sendHeaders(400)
@@ -122,7 +122,7 @@ proc handleGet(
 
 proc handleDelete(
     s: HttpServer, strm: ClientStream, headers: Table[string, string]
-) {.async.} =
+) {.async, gcsafe.} =
   let sid = extractSid(headers, "/mcp")
   if sid.len == 0:
     await strm.sendHeaders(400)
@@ -139,7 +139,7 @@ proc handleDelete(
 
 proc handlePost(
     s: HttpServer, strm: ClientStream, headers: Table[string, string], body: string
-) {.async.} =
+) {.async, gcsafe.} =
   let sid = extractSid(headers, "/mcp")
   if sid.len == 0:
     await strm.sendHeaders(400)
@@ -218,7 +218,7 @@ proc handlePost(
 proc processStream(s: HttpServer): ServerCallback =
   return proc(server: ServerContext): ClientCallback =
     return proc(client: ClientContext): StreamCallback =
-      return proc(strm: ClientStream) {.async.} =
+      return proc(strm: ClientStream) {.async, gcsafe.} =
         var hdrsBuf = new string
         await strm.recvHeaders(hdrsBuf)
         let headers = parseHeaders(hdrsBuf[])

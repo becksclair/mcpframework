@@ -4,6 +4,7 @@ import ./core
 import ./session
 import ./handlers
 import ./roots
+import ./lifecycle
 import ./transports/stdio
 import ./transports/http as httpTransport
 
@@ -34,6 +35,7 @@ type
     dispatcher: Dispatcher
     store: EventStore
     roots: Roots
+    lifecycle: LifecycleManager
 
 proc build*(): McpServerBuilder =
   McpServerBuilder(
@@ -111,12 +113,27 @@ proc start*(b: McpServerBuilder): ServerHandle =
   handle.dispatcher = core.newDispatcher()
   handle.store = newEventStore()
   handle.roots = b.roots
+  handle.lifecycle = newLifecycleManager()
+  
+  # Set up lifecycle hooks
+  handle.lifecycle.onStateChange do (sessionId: SessionId, oldState, newState: ConnectionState):
+    echo "Connection ", sessionId, " state changed: ", oldState, " -> ", newState
+  
+  handle.lifecycle.onCleanup do (sessionId: SessionId):
+    echo "Cleaning up connection: ", sessionId
+    # Clean up session-specific resources
+    handle.store.clear(sessionId)
+  
   for t in handle.registry.tools:
     handle.dispatcher.register(t.name, t.handler)
   # Built-in handlers (initialize, resources, prompts)
   registerBuiltinHandlers(
     handle.dispatcher, handle.registry, handle.roots, b.allowClientRoots
   )
+  
+  # Start cleanup timer
+  asyncCheck(handle.lifecycle.startCleanupTimer())
+  
   case b.mode
   of tmStdio:
     handle.stdio = newStdioServer(handle.dispatcher)
@@ -131,9 +148,16 @@ proc start*(b: McpServerBuilder): ServerHandle =
   return handle
 
 proc close*(h: ServerHandle) =
-  if not h.isNil and not h.stdio.isNil:
-    h.stdio.stop()
-  ## HTTP server stop to be added later.
-  if not h.isNil and not h.http.isNil:
-    h.http.stop()
+  if not h.isNil:
+    # Terminate all active connections
+    if not h.lifecycle.isNil:
+      let activeConnections = h.lifecycle.getActiveConnections()
+      for conn in activeConnections:
+        h.lifecycle.terminateConnection(conn.sessionId)
+    
+    if not h.stdio.isNil:
+      h.stdio.stop()
+    
+    if not h.http.isNil:
+      h.http.stop()
 

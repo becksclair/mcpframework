@@ -67,27 +67,44 @@ proc withTimeoutAndCancellation*[T](fut: Future[T], timeoutMs: int, token: Cance
   ## Execute a future with timeout, optionally with cancellation token
   let timeoutFut = sleepAsync(timeoutMs)
   
-  # Create a race between the operation and timeout
-  let raceResult = await race(fut, timeoutFut)
+  # Manual race implementation - check which completes first
+  var completed = false
+  var result: T
+  var isTimeout = false
   
-  if raceResult.index == 0:
-    # Operation completed first
-    timeoutFut.fail(newException(CatchableError, "Cancelled"))  # Cancel the timeout
-    
-    # Check cancellation token if provided
-    if not token.isNil:
-      token.throwIfCancelled()
-    
-    return raceResult.read(T)
-  else:
-    # Timeout occurred first
-    fut.fail(newException(CatchableError, "Timeout"))  # Try to cancel the original operation
-    
-    # Check if it was actually a cancellation
+  # Start both operations
+  proc waitForResult() {.async.} =
+    try:
+      result = await fut
+      completed = true
+    except CatchableError:
+      completed = true
+      raise
+  
+  proc waitForTimeout() {.async.} =
+    await timeoutFut
+    if not completed:
+      isTimeout = true
+      completed = true
+  
+  # Start both tasks
+  let resultTask = waitForResult()
+  let timeoutTask = waitForTimeout()
+  
+  asyncCheck resultTask
+  asyncCheck timeoutTask
+  
+  # Wait for one to complete
+  while not completed:
+    # Check cancellation token periodically
     if not token.isNil and token.isCancelled:
       raise newMcpError(CancelledError, token.reason)
-    else:
-      raise newMcpError(TimeoutError, "Operation timed out after " & $timeoutMs & "ms")
+    await sleepAsync(10)  # Small delay to prevent busy waiting
+  
+  if isTimeout:
+    raise newMcpError(TimeoutError, "Operation timed out after " & $timeoutMs & "ms")
+  else:
+    return result
 
 proc withCancellation*[T](fut: Future[T], token: CancellationToken): Future[T] {.async.} =
   ## Execute a future with cancellation support

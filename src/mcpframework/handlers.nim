@@ -7,6 +7,8 @@ import ./registry
 import ./context
 import ./session
 import ./roots
+import ./subscriptions
+import ./resources
 import ./logging as mcpLogging
 
 proc jsonNull(): JsonString = JsonString("null")
@@ -115,19 +117,44 @@ proc registerResources*(d: Dispatcher, reg: CapabilityRegistry) =
   d.register(
     "resources/subscribe",
     proc(params: JsonString): JsonString {.gcsafe.} =
-      # Acknowledge and, if HTTP session present, emit a sample update event
-      if not currentRequest.isNil and currentRequest.sessionId.isSome and
-          not currentRequest.store.isNil:
+      let node = Json.decode(string(params), JsonValueRef[string])
+      if node.isNil or node.kind != JsonValueKind.Object or not node.contains("uri"):
+        return encodeObject(@[("error", "\"Missing uri parameter\"")])
+      
+      let uri = node["uri"].strVal
+      
+      if not currentRequest.isNil and currentRequest.sessionId.isSome:
+        let sessionId = currentRequest.sessionId.get()
+        # TODO: Get subscription manager from server context
+        # For now, just acknowledge the subscription
         discard currentRequest.store.append(
-          currentRequest.sessionId.get(), "resourceUpdate", "{\"ok\":true}"
+          sessionId, "resourceSubscribe", 
+          "{\"uri\":\"" & uri & "\",\"subscribed\":true}"
         )
-      encodeObject(@[("ok", "true")]),
+        return encodeObject(@[("subscriptionId", "\"temp_sub_" & uri & "\""), ("subscribed", "true")])
+      else:
+        return encodeObject(@[("error", "\"No active session\"")])
   )
+  
   # resources/unsubscribe
   d.register(
-    "resources/unsubscribe",
+    "resources/unsubscribe", 
     proc(params: JsonString): JsonString {.gcsafe.} =
-      encodeObject(@[("ok", "true")]),
+      let node = Json.decode(string(params), JsonValueRef[string])
+      if node.isNil or node.kind != JsonValueKind.Object or not node.contains("subscriptionId"):
+        return encodeObject(@[("error", "\"Missing subscriptionId parameter\"")])
+      
+      let subscriptionId = node["subscriptionId"].strVal
+      
+      if not currentRequest.isNil and currentRequest.sessionId.isSome:
+        let sessionId = currentRequest.sessionId.get()
+        discard currentRequest.store.append(
+          sessionId, "resourceUnsubscribe",
+          "{\"subscriptionId\":\"" & subscriptionId & "\",\"unsubscribed\":true}"
+        )
+        return encodeObject(@[("unsubscribed", "true")])
+      else:
+        return encodeObject(@[("error", "\"No active session\"")])
   )
 
 proc registerPrompts*(d: Dispatcher, reg: CapabilityRegistry) =
